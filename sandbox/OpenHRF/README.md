@@ -23,6 +23,7 @@ contributing USTB (UltraSound ToolBox) datasets to the
 | `test_openhrf_to_uff.py` | Tests for `openhrf_to_uff.py` on simulated point-scatterer zea files |
 | `ULMShare_openhrf_to_uff_example.m` | MATLAB example: ULMShare mouse-brain IQ data -> UFF -> DAS B-mode and power Doppler |
 | `nv_raw2insights_us_example.py` | Python example: one NV-Raw2Insights-US FSA sample -> USTB DAS, compared with the stored zea DAS image |
+| `technion_bladder_example.py` | Python example: one streamed Technion bladder frame -> USTB scanline DAS sector B-mode, next to the dataset's reference image |
 
 ## Reading OpenH-RF data into USTB
 
@@ -67,6 +68,7 @@ uses a plane-wave delay within 1 mm of the array.
 pip install h5py hdf5plugin huggingface_hub   # in the USTB Python environment
 python openhrf_to_uff.py input_zea.hdf5 output.uff [--first-frame 0] [--n-frames 400]
 python nv_raw2insights_us_example.py          # downloads one 232 MB sample
+python technion_bladder_example.py            # streams one 54 MB frame of a 6 GB sweep
 python -m pytest sandbox/OpenHRF/test_openhrf_to_uff.py   # from the repository root
 ```
 
@@ -79,7 +81,15 @@ The tests simulate a point scatterer directly in the zea time convention
 (plane waves with per-transmit `initial_times`, and single-element IQ
 transmits in both the NV-Raw2Insights-US and the `convert_ustb_to_openh_rf.py`
 layouts) and check that USTB puts it at its true position and compounds the
-transmits coherently. IQ data is assumed to be demodulated against the sample
+transmits coherently.
+
+The [Technion bladder](https://huggingface.co/datasets/nvidia/OpenH-RF/tree/main/technion/bladder)
+files store their focused, one-line-per-transmit sector scan as plane waves
+(`focus_distances = inf`) at the line angles with zero `t0_delays`; the focused
+transmit itself is not stored. `openhrf_to_uff.py` returns steered plane waves,
+which is exact for scanline beamforming (`transmit_apodization.window =
+Window.scanline`, as in `technion_bladder_example.py`) but not for anything
+that needs the full transmit wavefield. IQ data is assumed to be demodulated against the sample
 time within each transmit (`n/fs`).
 
 ## PICMUS policy

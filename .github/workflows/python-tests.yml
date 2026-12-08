@@ -38,7 +38,7 @@ jobs:
       - name: Check lint and formatting (OpenH-RF converter)
         working-directory: python
         run: |
-          files="../sandbox/OpenHRF/openhrf_to_uff.py ../sandbox/OpenHRF/test_openhrf_to_uff.py ../sandbox/OpenHRF/nv_raw2insights_us_example.py"
+          files="../sandbox/OpenHRF/openhrf_to_uff.py ../sandbox/OpenHRF/test_openhrf_to_uff.py ../sandbox/OpenHRF/nv_raw2insights_us_example.py ../sandbox/OpenHRF/technion_bladder_example.py"
           ruff check --config pyproject.toml $files
           ruff format --check --config pyproject.toml $files
 
