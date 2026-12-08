@@ -19,7 +19,10 @@ contributing USTB (UltraSound ToolBox) datasets to the
 | `generate_labels.m` | MATLAB script: DAS beamforming labels |
 | `openhrf_download_subset.py` | Streams a frame range of an OpenH-RF zea file from the Hugging Face Hub into a small, MATLAB-readable (gzip) local file |
 | `openhrf_to_uff.m` | MATLAB: OpenH-RF (zea) plane-wave HDF5 -> `uff.channel_data` (the reverse direction) |
+| `openhrf_to_uff.py` | Python: OpenH-RF (zea) HDF5 -> USTB `ChannelData` / `.uff`, plane-wave and single-element (FSA/STA) transmits |
+| `test_openhrf_to_uff.py` | Tests for `openhrf_to_uff.py` on simulated point-scatterer zea files |
 | `ULMShare_openhrf_to_uff_example.m` | MATLAB example: ULMShare mouse-brain IQ data -> UFF -> DAS B-mode and power Doppler |
+| `nv_raw2insights_us_example.py` | Python example: one NV-Raw2Insights-US FSA sample -> USTB DAS, compared with the stored zea DAS image |
 
 ## Reading OpenH-RF data into USTB
 
@@ -47,6 +50,37 @@ the USTB origin-referenced plane-wave model as
 `wave.delay = initial_times - t_origin`, where `t_origin` is the time the zea
 wavefront crosses the origin. See `ULMShare_openhrf_to_uff_example.m` for a
 full B-mode / power-Doppler example.
+
+### Python (no MATLAB needed)
+
+`openhrf_to_uff.py` does the same conversion in Python (same time mapping and
+ULMShare correction) and also supports **single-element transmits** (full
+synthetic aperture / STA), e.g.
+[NV-Raw2Insights-US](https://huggingface.co/datasets/nvidia/OpenH-RF/tree/main/nv-raw2insights-us).
+Each single-element transmit becomes a spherical `uff.wave` with its source at
+the firing element and `wave.delay = |element|/c + initial_times`, so that the
+USTB transmit delay is the true `|pixel - element|/c`. Beamform those with
+`mid.spherical_transmit_delay_model = "spherical"`; the default "hybrid" model
+uses a plane-wave delay within 1 mm of the array.
+
+```bash
+pip install h5py hdf5plugin huggingface_hub   # in the USTB Python environment
+python openhrf_to_uff.py input_zea.hdf5 output.uff [--first-frame 0] [--n-frames 400]
+python nv_raw2insights_us_example.py          # downloads one 232 MB sample
+python -m pytest sandbox/OpenHRF/test_openhrf_to_uff.py   # from the repository root
+```
+
+```python
+from openhrf_to_uff import openhrf_to_uff
+channel_data = openhrf_to_uff("input_zea.hdf5")   # pyuff_ustb ChannelData
+```
+
+The tests simulate a point scatterer directly in the zea time convention
+(plane waves with per-transmit `initial_times`, and single-element IQ
+transmits in both the NV-Raw2Insights-US and the `convert_ustb_to_openh_rf.py`
+layouts) and check that USTB puts it at its true position and compounds the
+transmits coherently. IQ data is assumed to be demodulated against the sample
+time within each transmit (`n/fs`).
 
 ## PICMUS policy
 
