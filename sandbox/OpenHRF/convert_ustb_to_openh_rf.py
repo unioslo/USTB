@@ -12,9 +12,11 @@ The USTB transmit model is geometry-based (each ``uff.wave`` stores a virtual
 source plus a wavefront type). zea instead stores explicit per-element
 ``t0_delays`` together with ``focus_distances`` / ``polar_angles`` /
 ``transmit_origins`` that select the first/last-arrival wavefront logic. This
-script maps between the two using ``zea``'s own
-``compute_t0_delays_planewave`` / ``compute_t0_delays_focused`` helpers, so the
-delays are guaranteed consistent with zea's beamformer.
+script maps between the two with the same ``t0_delays`` as ``zea``'s own
+``compute_t0_delays_planewave`` / ``compute_t0_delays_focused`` helpers, and
+sets ``initial_times`` so that every pixel is sampled at the same time as in the
+USTB beamformer (see ``_build_transmit_fields``). ``openhrf_to_uff.py`` is the
+inverse; ``test_openhrf_to_uff.py`` checks the round trip.
 
 Supported transmit types: coherent plane-wave compounding (CPWC), focused
 imaging (FI), diverging waves (DW) and synthetic transmit aperture (STA).
@@ -134,6 +136,13 @@ GROUPS: dict[str, dict] = {
     },
 }
 
+# Version of the transmit time mapping (see _build_transmit_fields), written into
+# the file description so that openhrf_to_uff.py knows how to read the file back.
+# Files without it are version 1: first arrival at the origin as time reference,
+# and no wave.delay in the Verasonics single-element files.
+TIMING_VERSION = 2
+TIMING_NOTE = f"Transmit timing v{TIMING_VERSION}."
+
 # STA detection: a focused/diverging virtual source whose |z| is below this
 # threshold is treated as a single-element synthetic-aperture transmit.
 STA_Z_THRESHOLD_M = 1.0e-3
@@ -161,83 +170,109 @@ def _probe_geometry(probe) -> np.ndarray:
     return geom
 
 
+def _beam_direction(polar: float, azimuth: float) -> np.ndarray:
+    """zea beam direction v = (sin p cos a, sin p sin a, cos p)."""
+    return np.array(
+        [np.sin(polar) * np.cos(azimuth), np.sin(polar) * np.sin(azimuth), np.cos(polar)]
+    )
+
+
 def _build_transmit_fields(channel_data, probe_geometry: np.ndarray, sound_speed: float):
     """Map the USTB wave sequence onto zea transmit fields.
 
     Returns a dict with ``t0_delays`` ``(n_tx, n_el)``, ``tx_apodizations``
     ``(n_tx, n_el)``, ``focus_distances`` ``(n_tx,)``, ``polar_angles``
     ``(n_tx,)``, ``azimuth_angles`` ``(n_tx,)``, ``transmit_origins``
-    ``(n_tx, 3)`` and ``wave_delays`` ``(n_tx,)``.
-    """
-    from zea.beamform.beamformer import transmit_delays
-    from zea.beamform.delays import (
-        compute_t0_delays_focused,
-        compute_t0_delays_planewave,
-    )
+    ``(n_tx, 3)``, ``wave_delays`` ``(n_tx,)`` and ``init_correction``
+    ``(n_tx,)``.
 
+    ``t0_delays`` are those of ``zea.beamform.delays.compute_t0_delays_planewave``
+    / ``compute_t0_delays_focused`` (the first element fires at t = 0), computed
+    here with numpy so that this function needs no zea.
+
+    ``init_correction`` is the time, on that zea clock, of the event at which the
+    USTB transmit delay model of ``midprocess.das`` is zero, so that
+    ``initial_times = initial_time + wave.delay + init_correction``
+    (see ``uff_to_zea``):
+
+    * plane wave: the wavefront crosses the origin, ``-min((r_e . v)/c)``;
+    * focused wave (source ``s`` in front of the array): the wave converges on
+      ``s`` at ``T = max(|r_e - s|)/c`` and USTB's delay ``(|s| -/+ |p - s|)/c``
+      is zero at the origin: ``T - |s|/c``;
+    * diverging wave (``s`` behind the array): the wave left ``s`` at
+      ``T = -min(|r_e - s|)/c`` and USTB's delay is ``(|p - s| - |s|)/c``:
+      ``T + |s|/c``;
+    * single element ``e`` (synthetic transmit aperture): the element fires at 0
+      and USTB's delay is ``(|p - e| + |e|)/c``: ``-|e|/c``. Here ``c`` is
+      ``wave.sound_speed``, the sound speed ``wave.delay`` was made with
+      (``@verasonics/create_sta_channeldata.m``: ``wave.delay = (|e| -
+      offset)/c``). In ``experimental_STAI_dynamic_range`` and
+      ``experimental_dynamic_range_phantom`` that is 1540 m/s while the channel
+      data has 1470 m/s; with the latter the transmits would get offsets that
+      differ by up to 0.59 us over the aperture, where the recorded data has
+      none (the signal from element i to j equals that from j to i to within
+      2 ns rms).
+
+    Timing version 1 of this script used zea's first arrival at the origin,
+    ``min(t0_delays + |r_e|/c)``, for the first three. With no element at the
+    origin that is up to ``pitch/(2 c)`` too late, by an amount that depends on
+    the steering angle. It also cancelled ``wave.delay`` for the Verasonics
+    single-element files, which put their images 1 to 2 mm too deep.
+    """
     sequence = channel_data.sequence
     if not isinstance(sequence, (list, tuple)):
         sequence = [sequence]
     n_tx = len(sequence)
     n_el = probe_geometry.shape[0]
+    elements = probe_geometry.astype(np.float64)
 
-    t0_delays = np.zeros((n_tx, n_el), dtype=np.float32)
+    t0_delays = np.zeros((n_tx, n_el), dtype=np.float64)
     tx_apod = np.ones((n_tx, n_el), dtype=np.float32)
     focus_distances = np.zeros(n_tx, dtype=np.float32)
     polar_angles = np.zeros(n_tx, dtype=np.float32)
     azimuth_angles = np.zeros(n_tx, dtype=np.float32)
     transmit_origins = np.zeros((n_tx, 3), dtype=np.float32)
-    wave_delays = np.zeros(n_tx, dtype=np.float32)
-    # Per-wave correction added to initial_times (seconds). For synthetic
-    # transmit aperture (single-element transmits), every transmit is recorded
-    # with the same A/D start, so initial_times must be a constant across
-    # transmits; any per-transmit variation breaks the coherent synthetic-aperture
-    # focusing and smears the image laterally. The STA branch therefore cancels
-    # the per-wave wave.delay term so that initial_times = channel_data.initial_time
-    # (verified against the USTB preview: constant -> sharp, variable -> blurred).
-    init_correction = np.zeros(n_tx, dtype=np.float32)
-    is_sta = np.zeros(n_tx, dtype=bool)
-    source_distances = np.zeros(n_tx, dtype=np.float32)  # |element| for STA transmits
+    wave_delays = np.zeros(n_tx, dtype=np.float64)
+    init_correction = np.zeros(n_tx, dtype=np.float64)
 
     for i, wave in enumerate(sequence):
         wave_delays[i] = float(wave.delay) if wave.delay is not None else 0.0
         src = wave.source
-        sx, sy, sz = float(src.x), float(src.y), float(src.z)
         az = float(src.azimuth)
         el = float(src.elevation)
         dist = float(src.distance)
 
-        plane_wave = (not np.isfinite(sz)) or (not np.isfinite(dist)) or (not np.isfinite(sx))
-
-        if plane_wave:
+        if not np.isfinite(dist):
             # Plane wave: USTB azimuth/elevation are the steering angles, which
             # map directly to zea polar/azimuth (v = sin(p)cos(a), sin(p)sin(a), cos(p)).
             polar_angles[i] = az
             azimuth_angles[i] = el
             focus_distances[i] = 0.0  # plane wave
-            transmit_origins[i] = (0.0, 0.0, 0.0)
-            t0_delays[i] = compute_t0_delays_planewave(
-                probe_geometry, np.array([az]), np.array([el]), sound_speed
-            )[0]
+            projection = elements @ _beam_direction(az, el) / sound_speed
+            t0_delays[i] = projection - projection.min()
+            init_correction[i] = -projection.min()
             continue
 
+        sx, sy, sz = float(src.x), float(src.y), float(src.z)
         if abs(sz) < STA_Z_THRESHOLD_M:
             # Synthetic transmit aperture: virtual source sits on the array
             # surface -> single-element transmit. The active element fires at
             # t=0 and all other elements are masked via tx_apodization=0.
-            active = int(np.argmin(np.linalg.norm(probe_geometry - np.array([sx, sy, sz]), axis=1)))
-            t0_delays[i] = 0.0
+            active = int(np.argmin(np.linalg.norm(elements - np.array([sx, sy, sz]), axis=1)))
             tx_apod[i] = 0.0
             tx_apod[i, active] = 1.0
-            focus_distances[i] = 0.0
-            polar_angles[i] = 0.0
             transmit_origins[i] = probe_geometry[active]
-            is_sta[i] = True
-            source_distances[i] = float(np.linalg.norm(probe_geometry[active]))
-            # fd=0 is interpreted as plane-wave in zea; use a short virtual source below
-            # the element so spherical STA propagation is used.
+            # fd=0 is interpreted as plane-wave in zea; use a short virtual source next to
+            # the element so spherical STA propagation is used (with one active element
+            # zea's transmit time is |pixel - element|/c whatever the virtual source).
             focus_distances[i] = -1e-3
             polar_angles[i] = np.pi / 2
+            # wave.delay holds |e|/c for the sound speed of the wave, which is not
+            # always that of the channel data (see the docstring)
+            wave_speed = getattr(wave, "sound_speed", None)
+            if wave_speed is None or not np.isfinite(wave_speed) or wave_speed <= 0:
+                wave_speed = sound_speed
+            init_correction[i] = -np.linalg.norm(elements[active]) / float(wave_speed)
             continue
 
         # Focused (sz > 0) or diverging (sz < 0) wave with a finite virtual source.
@@ -248,62 +283,23 @@ def _build_transmit_fields(channel_data, probe_geometry: np.ndarray, sound_speed
         # Signed in-plane (x-z) steering angle so that left/right beams of a
         # sector scan map to negative/positive polar angles (zea v = (sin p cos a,
         # sin p sin a, cos p); imaging is in the x-z plane so azimuth ~ 0).
-        polar = float(np.arctan2(v[0], v[2]))
-        azimuth = float(np.arctan2(v[1], np.hypot(v[0], v[2])))
-
         focus_distances[i] = fd_signed
-        polar_angles[i] = polar
-        azimuth_angles[i] = azimuth
-        transmit_origins[i] = (0.0, 0.0, 0.0)
-        t0_delays[i] = compute_t0_delays_focused(
-            np.zeros((1, 3)),
-            np.array([fd_signed]),
-            probe_geometry,
-            np.array([polar]),
-            np.array([azimuth]),
-            sound_speed,
-        )[0]
-
-    # Per-wave time reference (C_wave): zea's t0-based helpers shift each transmit
-    # so its first element fires at t=0, putting every transmit on a *different*
-    # time reference. USTB references every transmit to the array origin (its
-    # transmit delay is 0 at the origin for plane, diverging and focused waves),
-    # so to compound/scan-convert coherently we add zea's transmit arrival at the
-    # origin to initial_times. (STA is handled separately above.)
-    origin = np.zeros((1, 3), dtype=np.float32)
-    rxdel0 = (np.linalg.norm(origin[:, None, :] - probe_geometry[None, :, :], axis=-1)
-              / sound_speed).astype(np.float32)  # (1, n_el)
-    for i in range(n_tx):
-        if is_sta[i]:
-            continue
-        arrival = transmit_delays(
-            origin, t0_delays[i], tx_apod[i], rxdel0, float(focus_distances[i]),
-            float(polar_angles[i]), 0.0, float(azimuth_angles[i]), transmit_origins[i],
+        polar_angles[i] = np.arctan2(v[0], v[2])
+        azimuth_angles[i] = np.arctan2(v[1], np.hypot(v[0], v[2]))
+        # The stored (float32) focus and angles define the virtual source for zea
+        stored = float(focus_distances[i]) * _beam_direction(
+            float(polar_angles[i]), float(azimuth_angles[i])
         )
-        init_correction[i] = float(np.array(arrival)[0])
-
-    # STA initial_times. For Field II STA simulations each transmit's signal starts at
-    # its own Field II time t(n), encoded in wave.delay = source.distance/c - lag*dt + t(n).
-    # zea reads sample (|elem - pixel|/c + |rx - pixel|/c - initial_times) * fs, so to place
-    # every single-element transmit at the correct depth the per-transmit offset must be
-    #     initial_times = channel.initial_time + wave.delay - source.distance/c.
-    # (Empirically verified against the stored USTB /b_data_das: the - source.distance/c
-    # term is what aligns the transmits in depth; +source.distance/c or 0 leave it defocused.)
-    #
-    # The Verasonics / experimental STA import stores a pre-compensated wave.delay (signed
-    # across the aperture) referenced to a common A/D start and is already correct with a
-    # constant initial_times; those datasets are verified good and are left untouched
-    # (cancel wave.delay -> initial_times = channel.initial_time).
-    sta_idx = np.flatnonzero(is_sta)
-    if sta_idx.size:
-        wd_sta = wave_delays[sta_idx]
-        if np.all(wd_sta >= 0):  # Field II geometric wave.delay
-            init_correction[sta_idx] = -source_distances[sta_idx] / sound_speed
-        else:  # Verasonics / experimental: pre-compensated, keep constant initial_times
-            init_correction[sta_idx] = -wave_delays[sta_idx]
+        to_source = np.linalg.norm(elements - stored, axis=1) / sound_speed
+        if sz > 0:  # the elements furthest from the focus fire first
+            t0_delays[i] = to_source.max() - to_source
+            init_correction[i] = to_source.max() - np.linalg.norm(stored) / sound_speed
+        else:  # the elements closest to the source fire first
+            t0_delays[i] = to_source - to_source.min()
+            init_correction[i] = -to_source.min() + np.linalg.norm(stored) / sound_speed
 
     return {
-        "t0_delays": t0_delays,
+        "t0_delays": t0_delays.astype(np.float32),
         "tx_apodizations": tx_apod,
         "focus_distances": focus_distances,
         "polar_angles": polar_angles,
@@ -349,10 +345,11 @@ def uff_to_zea(channel_data, meta: dict):
 
     initial_time = float(channel_data.initial_time or 0.0)
     # USTB computes the data sample for a pixel as
-    #   (rx_tof + tx_tof/c - wave_delay - initial_time) * fs
-    # while zea uses (rx_tof + tx_arrival - initial_times) * fs with the same
-    # geometry. Matching the two gives initial_times = initial_time + wave_delay
-    # (+ a per-wave correction for the STA single-element model, see init_correction).
+    #   (rx_tof + tx_model - wave_delay - initial_time) * fs
+    # while zea uses (rx_tof + tx_arrival - initial_times) * fs, with tx_arrival
+    # counted from the moment the first element fires. tx_arrival = tx_model +
+    # init_correction (see _build_transmit_fields), so
+    #   initial_times = initial_time + wave_delay + init_correction.
     initial_times = (initial_time + tx["wave_delays"] + tx["init_correction"]).astype(np.float32)
 
     if is_iq:
@@ -406,7 +403,7 @@ def convert_one(filepath: Path, out_path: Path, meta: dict) -> bool:
         return False
 
     data, scan, probe, metadata, info = uff_to_zea(channel_data, meta)
-    description = f"USTB dataset {filepath.stem}: {meta['view']} ({meta['tier']})."
+    description = f"USTB dataset {filepath.stem}: {meta['view']} ({meta['tier']}). {TIMING_NOTE}"
     if uff_path != "channel_data":
         description += f" Converted from UFF /{uff_path} (original file also contains /channel_data)."
 

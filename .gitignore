@@ -43,6 +43,8 @@ docs/_build/
 # Local / generated (not committed)
 __pycache__/
 *.py[cod]
+# OpenH-RF datasets downloaded from the Hugging Face Hub (data cards and HF cache too)
+/data/OpenH-RF/
 python/dist/
 website/api/
 /das_c.mexa64

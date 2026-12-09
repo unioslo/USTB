@@ -7,6 +7,8 @@ on:
     branches: [master]
     paths:
       - 'python/**'
+      - 'sandbox/OpenHRF/**'
+      - '.github/workflows/python-tests.yml'
 
 jobs:
   lint:
@@ -30,6 +32,15 @@ jobs:
       - name: Check formatting
         working-directory: python
         run: ruff format --check src examples tests
+
+      # The OpenH-RF -> USTB converter lives in sandbox/OpenHRF; lint its Python
+      # tools with the package's ruff settings
+      - name: Check lint and formatting (OpenH-RF converter)
+        working-directory: python
+        run: |
+          files="../sandbox/OpenHRF/openhrf_to_uff.py ../sandbox/OpenHRF/test_openhrf_to_uff.py ../sandbox/OpenHRF/nv_raw2insights_us_example.py ../sandbox/OpenHRF/technion_bladder_example.py"
+          ruff check --config pyproject.toml $files
+          ruff format --check --config pyproject.toml $files
 
   test:
     name: Python Unit Tests (${{ matrix.python-version }})
@@ -70,6 +81,11 @@ jobs:
       - name: Run unit tests
         working-directory: python
         run: pytest tests/ -v -rs
+
+      # Synthetic zea files only: no downloads
+      - name: Run OpenH-RF converter tests
+        working-directory: python
+        run: pytest ../sandbox/OpenHRF/test_openhrf_to_uff.py -v -rs
 
   # Single status for branch protection, which requires a check named
   # "Python Unit Tests"; the matrix jobs above report one check per version.
