@@ -10,6 +10,7 @@ contributing USTB (UltraSound ToolBox) datasets to the
 |------|-------------|
 | `proposal.tex` | 2-page LaTeX proposal for the OpenH-RF RFP |
 | `convert_ustb_to_openh_rf.py` | UFF -> zea HDF5 conversion (spec-compliant `zea.File.create`), grouped A-F |
+| `update_oslo_timing.py` | Checks the transmit timing of the published `oslo/` files against their UFF files on Zenodo; `--write` updates `initial_times` in a local copy |
 | `make_submission.py` | Builds the submission: root `reconstruct.py`/`pipeline.yaml`/`LICENCE` + per-group data cards |
 | `submission_template/` | Canonical `reconstruct.py`, `pipeline.yaml`, `LICENCE` (placed once at the submission root) |
 | `validate_submission.py` | Validates every output `.hdf5` against the zea spec (`File.validate` / `File.validate_spec`) |
@@ -19,8 +20,8 @@ contributing USTB (UltraSound ToolBox) datasets to the
 | `generate_labels.m` | MATLAB script: DAS beamforming labels |
 | `openhrf_download_subset.py` | Streams a frame range of an OpenH-RF zea file from the Hugging Face Hub into a small, MATLAB-readable (gzip) local file |
 | `openhrf_to_uff.m` | MATLAB: OpenH-RF (zea) plane-wave HDF5 -> `uff.channel_data` (the reverse direction) |
-| `openhrf_to_uff.py` | Python: OpenH-RF (zea) HDF5 -> USTB `ChannelData` / `.uff`, plane-wave and single-element (FSA/STA) transmits |
-| `test_openhrf_to_uff.py` | Tests for `openhrf_to_uff.py` on simulated point-scatterer zea files |
+| `openhrf_to_uff.py` | Python: OpenH-RF (zea) HDF5 -> USTB `ChannelData` / `.uff`: plane-wave, single-element (STAI/FSA), focused and diverging-wave transmits |
+| `test_openhrf_to_uff.py` | Tests for `openhrf_to_uff.py` on simulated point-scatterer zea files, and of the round trip with `convert_ustb_to_openh_rf.py` |
 | `ULMShare_openhrf_to_uff_example.m` | MATLAB example: ULMShare mouse-brain IQ data -> UFF -> DAS B-mode and power Doppler |
 | `nv_raw2insights_us_example.py` | Python example: one NV-Raw2Insights-US FSA sample -> USTB DAS, compared with the stored zea DAS image |
 | `technion_bladder_example.py` | Python example: one streamed Technion bladder frame -> USTB scanline DAS sector B-mode, next to the dataset's reference image |
@@ -55,14 +56,22 @@ full B-mode / power-Doppler example.
 ### Python (no MATLAB needed)
 
 `openhrf_to_uff.py` does the same conversion in Python (same time mapping and
-ULMShare correction) and also supports **single-element transmits** (full
-synthetic aperture / STA), e.g.
+ULMShare correction) and supports all four transmit types, found per transmit:
+
+| zea transmit | USTB `uff.wave` | `wave.delay` |
+|---|---|---|
+| plane wave (`focus_distances` 0 or inf) | plane, direction from `polar_angles`/`azimuth_angles` | `initial_times - t_origin` |
+| single element (one non-zero `tx_apodizations`), STAI/FSA | spherical, source at the firing element | `initial_times + \|element\|/c - t0` |
+| focused (`focus_distances > 0`) | spherical, source at `transmit_origins + focus_distances * v` | `initial_times - t_origin` |
+| diverging (`focus_distances < 0`) | spherical, source behind the array, same expression | `initial_times - t_origin` |
+
+`t_origin` is the time at which the wavefront crosses the origin, from the
+stored `t0_delays`; USTB's transmit delay is zero there. The single-element
+delay makes the USTB transmit delay the true `|pixel - element|/c`, e.g. for
 [NV-Raw2Insights-US](https://huggingface.co/datasets/nvidia/OpenH-RF/tree/main/nv-raw2insights-us).
-Each single-element transmit becomes a spherical `uff.wave` with its source at
-the firing element and `wave.delay = |element|/c + initial_times`, so that the
-USTB transmit delay is the true `|pixel - element|/c`. Beamform those with
+Beamform single-element and focused transmits with
 `mid.spherical_transmit_delay_model = "spherical"`; the default "hybrid" model
-uses a plane-wave delay within 1 mm of the array.
+uses a plane-wave delay within 1 mm of the source depth.
 
 ```bash
 pip install h5py hdf5plugin huggingface_hub   # in the USTB Python environment
@@ -78,10 +87,62 @@ channel_data = openhrf_to_uff("input_zea.hdf5")   # pyuff_ustb ChannelData
 ```
 
 The tests simulate a point scatterer directly in the zea time convention
-(plane waves with per-transmit `initial_times`, and single-element IQ
-transmits in both the NV-Raw2Insights-US and the `convert_ustb_to_openh_rf.py`
-layouts) and check that USTB puts it at its true position and compounds the
-transmits coherently.
+(plane, focused and diverging waves with per-transmit `initial_times`, RF and
+IQ, and single-element transmits in both the NV-Raw2Insights-US and the
+`convert_ustb_to_openh_rf.py` layouts) and check that USTB puts it at its true
+position and compounds the transmits coherently. They also take USTB waves of
+all four types through `convert_ustb_to_openh_rf.py` and back.
+
+#### The USTB contributions and their transmit timing
+
+The USTB contributions are in
+[`oslo/`](https://huggingface.co/datasets/nvidia/OpenH-RF/tree/main/oslo) on the
+Hub (35 files: plane-wave, focused, diverging-wave and STAI).
+`convert_ustb_to_openh_rf.py` writes them with
+
+`initial_times = initial_time + wave.delay + t_origin`
+
+where `t_origin` is the time, counted from the first element firing, at which
+USTB's transmit delay model is zero: the wavefront crossing the origin for
+plane, focused and diverging waves, and `-|element|/c` for a single element.
+Such files have "Transmit timing v2" in their description, and
+`openhrf_to_uff.py` gives the `wave.delay` + `initial_time` of the UFF file back
+(`test_round_trip_from_ustb`). `update_oslo_timing.py` checks every published
+file against its UFF file on Zenodo and, with `--write`, updates
+`initial_times` in a local copy (`--only NAME` for some of the files).
+
+The files first published on the Hub (no "Transmit timing v2" in the
+description) were written by an earlier version of the script:
+
+| Files | Published `initial_times` |
+|---|---|
+| 24 plane-wave, focused and diverging-wave files | 20-97 ns late, by an amount that varies with the steering angle: zea's first arrival at the origin was used for `t_origin`, which is up to `pitch/(2c)` later than the wavefront when no element is at the origin. `openhrf_to_uff.py` corrects this exactly (`ustb_correction`, default on) |
+| 4 motion files (`ARFI_dataset`, `SWE_L7_type_*`) and 3 Field II STAI files | correct |
+| 4 Verasonics STAI files (`L7_STA_TheGB`, `STAI_UFF_CIRS_phantom`, `experimental_STAI_dynamic_range`, `experimental_dynamic_range_phantom`) | 1.67 us late (first two) and 2.33 us (last two): the offset in `wave.delay` (lens and centre of the pulse) was dropped, so the images are 1.3 and 1.7 mm too deep. This is not in the file: `openhrf_to_uff.py` warns and cannot restore it |
+
+Checks of the present converter: for all 35 files the timing it gives equals
+that of the UFF file to within 0.001 ns; run end to end on six UFF files
+(`L7_CPWC_TheGB`, `L7_FI_TheGB`, `L7_DW_TheGB`, `L7_STA_TheGB`,
+`FI_P4_cysts_center`, `PICMUS_numerical_calib_v2`) it gives the published files
+with only `initial_times` and the description changed; and `L7_STA_TheGB` beamformed with zea matches the DAS image MATLAB stored in
+the UFF file at zero shift (it was 1.36 mm off). For
+`experimental_STAI_dynamic_range` the shift against the stored DAS image,
+extrapolated to zero depth, is 0.01 mm (10 ns) with the present timing and
+1.72 mm (2341 ns) with the published one; that stored image is also stretched
+2.3 % in depth, as if made with about 1503 m/s.
+
+For a single element, `wave.delay` holds `|element|/c` for the sound speed of the
+wave (`wave.sound_speed`), which in the two experimental dynamic range files
+(1540 m/s) is not that of the channel data (1470 m/s). The converter uses the
+former: the transmits then all have the same offset, as the recorded data has
+(the signal from element i to j equals that from j to i to within 2 ns rms).
+Beamformed as it is, the UFF file itself gives the transmits offsets that differ
+by up to 0.59 us over the aperture.
+
+The STAI UFF files store their sources as (distance, azimuth = +/-pi/2) in single
+precision, which `pyuff_ustb` turns into z = -8e-10 m: the Python DAS then takes
+them for diverging waves. `openhrf_to_uff.py` puts the source exactly on the
+array, so its STAI output is not affected.
 
 The [Technion bladder](https://huggingface.co/datasets/nvidia/OpenH-RF/tree/main/technion/bladder)
 files store their focused, one-line-per-transmit sector scan as plane waves
