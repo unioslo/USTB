@@ -107,6 +107,13 @@ The scripts that made the thesis figures were not available, so everything here
 was rewritten on top of the `+ulm` module and the example scripts. The pipeline
 follows the thesis, but these choices are not stated there and had to be made:
 
+- **Coherence factor normalization.** The coherence factor gets the same
+  receive apodization as DAS, so it is divided by the number of elements inside
+  the F-number aperture of each pixel and is about 0.75 on an isolated bubble at
+  all depths. Without it the factor is divided by all 128 channels and scales
+  with the aperture, which favours deep bubbles when the brightest
+  localizations of a frame are kept. Result files made before this change used
+  the scaled factor and have to be regenerated.
 - **Noise.** The SNR definition (mean signal power of the whole chunk) and the
   noise realization (seeded per chunk).
 - **In vivo `NLocalMax` and `numberOfParticles`.** `NLocalMax` is the `ulm.ULM`

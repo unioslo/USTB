@@ -38,6 +38,11 @@ for first = 1:frames_per_batch:n_frames
     cf = postprocess.coherence_factor();
     cf.dimension = dimension.receive;
     cf.input     = b_tx;
+    % The delayed data is already apodized. The coherence factor needs the
+    % same apodization to count the elements that contribute to each pixel;
+    % without it the factor is divided by all channels of the probe and gets
+    % a depth dependent scaling with the size of the F-number aperture.
+    cf.receive_apodization = das.receive_apodization;
     batch_cf = cf.go();
 
     if first == 1
