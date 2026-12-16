@@ -18,6 +18,7 @@
 
 addpath(fileparts(mfilename('fullpath')));
 cfg = ulm_paper_config();
+clear im stats metrics crop gap total % in case process_insilico ran in the same workspace
 set(groot, 'defaultAxesToolbarVisible', 'off'); % keep the toolbar out of exported figures
 out_path  = fullfile(cfg.figure_path, 'opulm_flow');
 out_path2 = fullfile(out_path, '2_per_lambda');
@@ -46,7 +47,7 @@ for i = 1:n_chunks
         end
     end
     for name = names
-        [img, x_axis, z_axis] = ulm_density_image(r.(name).tracks_interp, scan, cfg.ulm.resolution);
+        [img, x_axis, z_axis] = ulm_density_image(r.(name).tracks_interp, scan, cfg.insilico.resolution);
         im.(name) = im.(name) + img;
         stats.(name)(i, :) = sum(r.(name).stats, 1); % [N_true N_loc TP FN FP]
     end
@@ -68,7 +69,7 @@ for i = 1:numel(T.Tracks_dt)
     k = 1:1/ceil(2*step + 1):size(t, 1);
     target_tracks{end+1, 1} = interp1(1:size(t, 1), t(:, [3 1])*lambda, k); %#ok<SAGROW>
 end
-im.target = ulm_density_image(target_tracks, scan, cfg.ulm.resolution);
+im.target = ulm_density_image(target_tracks, scan, cfg.insilico.resolution);
 
 show = @(img) img.^cfg.display.gamma; % power compression for display
 x_mm = x_axis*1e3; z_mm = z_axis*1e3;

@@ -27,8 +27,8 @@ scan = tools.scan_integer_upscale(scan, cfg.invivo.upscale);
 
 %% No clutter filter, and SVD filter after beamforming
 % All frames are beamformed, since the filter works along slow time.
-[b_das, b_cf] = beamform_das_cf(channel_data, scan, cfg.invivo.f_number, ...
-    cfg.window, cfg.frames_per_batch);
+[b_das, b_cf] = beamform_das_cf(channel_data, scan, cfg.invivo.beamforming, ...
+    cfg.frames_per_batch);
 
 svd_after = postprocess.svd_filter();
 svd_after.input  = b_cf;
@@ -40,8 +40,8 @@ svd_before = preprocess.svd_filter();
 svd_before.input  = channel_data;
 svd_before.cutoff = cfg.invivo.svd_cutoff;
 filtered = svd_before.go();
-[b_das_svd, b_cf_svd] = beamform_das_cf(filtered, scan, cfg.invivo.f_number, ...
-    cfg.window, cfg.frames_per_batch, frame);
+[b_das_svd, b_cf_svd] = beamform_das_cf(filtered, scan, cfg.invivo.beamforming, ...
+    cfg.frames_per_batch, frame);
 
 %% Save the frames
 panels = {

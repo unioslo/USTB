@@ -1,9 +1,13 @@
-function [b_das, b_cf] = beamform_das_cf(channel_data, scan, f_number, window, frames_per_batch, frames)
+function [b_das, b_cf] = beamform_das_cf(channel_data, scan, bf, frames_per_batch, frames)
 %BEAMFORM_DAS_CF  Beamform channel data with DAS and with the Coherence
 %   Factor, sharing delays and apodization (Eqs. (2)-(5) of the manuscript).
 %
-%   [b_das, b_cf] = beamform_das_cf(channel_data, scan, f_number, window, ...
-%                                   frames_per_batch, frames)
+%   [b_das, b_cf] = beamform_das_cf(channel_data, scan, bf, frames_per_batch, frames)
+%
+%   bf is a struct with the fields
+%       f_number, window                     receive apodization
+%       transmit_f_number, transmit_window   transmit apodization
+%   (cfg.insilico.beamforming or cfg.invivo.beamforming).
 %
 %   The transmit dimension is summed first (synthetic transmit focusing).
 %   The receive dimension is then combined either coherently (DAS) or with
@@ -12,7 +16,7 @@ function [b_das, b_cf] = beamform_das_cf(channel_data, scan, f_number, window, f
 %
 %   frames is optional and selects which frames to beamform (default all).
 
-if nargin < 6 || isempty(frames), frames = 1:channel_data.N_frames; end
+if nargin < 5 || isempty(frames), frames = 1:channel_data.N_frames; end
 
 all_data = channel_data.data;
 restore = onCleanup(@() set_data(channel_data, all_data));
@@ -26,8 +30,10 @@ for first = 1:frames_per_batch:n_frames
     das.dimension    = dimension.transmit;
     das.channel_data = channel_data;
     das.scan         = scan;
-    das.receive_apodization.f_number = f_number;
-    das.receive_apodization.window   = window;
+    das.receive_apodization.f_number  = bf.f_number;
+    das.receive_apodization.window    = bf.window;
+    das.transmit_apodization.f_number = bf.transmit_f_number;
+    das.transmit_apodization.window   = bf.transmit_window;
     b_tx = das.go();
 
     das_rx = postprocess.coherent_compounding();
@@ -42,6 +48,7 @@ for first = 1:frames_per_batch:n_frames
     % same apodization to count the elements that contribute to each pixel;
     % without it the factor is divided by all channels of the probe and gets
     % a depth dependent scaling with the size of the F-number aperture.
+    % The thesis scripts did not set this.
     cf.receive_apodization = das.receive_apodization;
     batch_cf = cf.go();
 

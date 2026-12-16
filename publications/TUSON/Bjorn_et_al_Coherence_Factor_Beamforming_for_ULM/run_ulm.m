@@ -6,7 +6,8 @@ function [tracks, tracks_interp, u] = run_ulm(b_data, scan, lambda, framerate, c
 %   [tracks, tracks_interp, u] = run_ulm(b_data, scan, lambda, framerate, common, prm)
 %
 %   common   cfg.ulm (settings shared by all runs)
-%   prm      struct with fwhm, NLocalMax, max_linking_distance, numberOfParticles
+%   prm      struct with fwhm, NLocalMax, max_linking_distance,
+%            numberOfParticles and resolution (ULM pixels per B-mode pixel)
 %
 %   tracks         cell of [z x frame], raw localizations along accepted
 %                  tracks, positions in metres. Used for the statistics.
@@ -20,7 +21,7 @@ u.workbars  = false;
 u.algorithm = common.algorithm;
 u.tracking  = ulm.tracking.pala; % returns raw and interpolated tracks at once
 u.framerate            = framerate;
-u.resolution           = common.resolution;
+u.resolution           = prm.resolution;
 u.min_length           = common.min_length;
 u.max_gap_closing      = common.max_gap_closing;
 u.fwhm                 = prm.fwhm;
