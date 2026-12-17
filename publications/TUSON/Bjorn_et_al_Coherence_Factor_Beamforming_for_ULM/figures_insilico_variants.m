@@ -11,17 +11,19 @@
 %   variants_table.txt    precision, sensitivity and Jaccard index of all
 %                         conditions, sets and comparisons
 %   variants_stats.json   [N_true, N_localized, TP, FN, FP] per chunk
-%   noise_metrics.pdf     the three metrics against the SNR of the channel data
 %
-% for every condition (F-number and SNR) of cfg.insilico.variants.conditions
-% that has results, and every comparison of cfg.insilico.variants.pairings,
+% for every condition of cfg.insilico.variants.conditions that has results
+% (figures only for noise seed 1), and every comparison of cfg.insilico.variants.pairings,
 % which pairs a DAS image and a CF image by their ULM parameter set. The
-% figures are drawn as in figures_insilico.m.
+% figures are drawn as in figures_insilico.m. Figures that exist are not drawn
+% again unless |redraw| is true. figures_insilico_noise.m makes the figures
+% of the noise study.
 
 addpath(fileparts(mfilename('fullpath')));
 cfg = ulm_paper_config();
 set(groot, 'defaultAxesToolbarVisible', 'off');
 v = cfg.insilico.variants;
+if ~exist('redraw', 'var'), redraw = false; end
 out_root = fullfile(cfg.figure_path, 'opulm_flow', 'variants');
 if ~exist(out_root, 'dir'), mkdir(out_root); end
 
@@ -41,9 +43,8 @@ report(fid, 'OPULM in silico flow. Mean +- standard deviation over the chunks [%
 report(fid, 'Parameter sets are written as fwhm, NLocalMax, linking distance.\n');
 all_stats = struct(); summary = struct();
 
-for c = 1:size(v.conditions, 1)
-    f_number = v.conditions(c, 1); snr_db = v.conditions(c, 2);
-    tag = insilico_variant_tag(f_number, snr_db);
+for condition = v.conditions
+    tag = insilico_variant_tag(condition);
     files = dir(fullfile(v.results_path, tag, 'chunk_*.mat'));
     if isempty(files), fprintf('No results for %s, skipping.\n', tag); continue, end
     n_chunks = numel(files);
@@ -80,7 +81,9 @@ for c = 1:size(v.conditions, 1)
     roi = cfg.insilico.roi;
 
     %% Table: every set with both beamformers
-    report(fid, '\nF# %.1f, SNR %d dB, %d chunks (%s)\n', f_number, snr_db, n_chunks, tag);
+    if isinf(condition.snr_db), noise_text = 'no noise';
+    else, noise_text = sprintf('%s noise, SNR %d dB, seed %d', condition.noise, condition.snr_db, condition.seed); end
+    report(fid, '\nF# %.1f, %s, %d chunks (%s)\n', condition.f_number, noise_text, n_chunks, tag);
     report(fid, '%-22s %-4s %14s %14s %14s %8s %8s %8s\n', 'Set', '', 'Precision', 'Sensitivity', 'Jaccard', 'TP', 'FN', 'FP');
     for s = set_names
         for name = names
@@ -100,8 +103,10 @@ for c = 1:size(v.conditions, 1)
     end
 
     %% Figures of every comparison
+    if condition.seed > 1, continue, end
     for p = 1:size(v.pairings, 1)
         out_path = fullfile(out_root, tag + "_" + v.pairings(p, 1));
+        if ~redraw && exist(fullfile(out_path, 'jaccard.png'), 'file'), continue, end
         if ~exist(out_path, 'dir'), mkdir(out_path); end
         set_das = v.pairings(p, 2); set_cf = v.pairings(p, 3);
         im = struct('das', acc.(set_das).das, 'cf', acc.(set_cf).cf, 'target', target);
@@ -198,36 +203,6 @@ end
 fclose(fid);
 fid = fopen(fullfile(out_root, 'variants_stats.json'), 'w'); fwrite(fid, jsonencode(all_stats)); fclose(fid);
 
-%% Precision, sensitivity and Jaccard index against the noise level
-% The conditions at the F-number of the paper, cfg.insilico.beamforming.f_number
-sel = find(v.conditions(:, 1) == cfg.insilico.beamforming.f_number);
-tags = arrayfun(@(i) string(insilico_variant_tag(v.conditions(i, 1), v.conditions(i, 2))), sel).';
-has_results = isfield(summary, tags);
-snr = v.conditions(sel(has_results), 2).'; tags = tags(has_results);
-if numel(snr) > 1
-    set_colors = [0.12 0.37 0.66; 0.80 0.33 0.12; 0.25 0.55 0.25];
-    metric_names = {'Precision', 'Sensitivity', 'Jaccard index'};
-    fig = figure('Color', 'w', 'Position', [50 50 1400 430], 'Visible', 'off');
-    tl = tiledlayout(1, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
-    for m = 1:3
-        nexttile(tl); hold on; grid on; box on
-        for s = 1:numel(set_names)
-            for name = names
-                mu = arrayfun(@(t) summary.(t).(set_names(s)).(name).mean(m), tags);
-                sd = arrayfun(@(t) summary.(t).(set_names(s)).(name).std(m), tags);
-                if name == "cf", style = '-s'; else, style = '--o'; end
-                errorbar(snr, mu, sd, style, 'Color', set_colors(s, :), 'MarkerFaceColor', set_colors(s, :), 'LineWidth', 1.6, ...
-                    'CapSize', 4, 'DisplayName', sprintf('%s, %s', upper(name), set_text.(set_names(s))));
-            end
-        end
-        set(gca, 'XDir', 'reverse', 'XTick', sort(snr), 'FontSize', 12); % noise increases to the right
-        xlim([min(snr) - 3, max(snr) + 3]); ylim([0 100]);
-        xlabel('SNR of the channel data [dB]'); ylabel([metric_names{m} ' [%]']); title(metric_names{m});
-        if m == 1, legend('Location', 'southwest', 'FontSize', 10); end
-    end
-    exportgraphics(fig, fullfile(out_root, 'noise_metrics.png'), 'Resolution', 150);
-    exportgraphics(fig, fullfile(out_root, 'noise_metrics.pdf')); close(fig);
-end
 
 %% Local functions
 function gap = canal_gap(mask)

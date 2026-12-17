@@ -136,8 +136,19 @@ cfg.insilico.variants.results_path = fullfile(cfg.results_path, 'sim_variants');
 cfg.insilico.variants.sets.small   = cfg.insilico.ulm.das;        % fwhm [3 3], NLocalMax 2, linking 3
 cfg.insilico.variants.sets.large   = cfg.insilico.ulm_thesis_das; % fwhm [5 5], NLocalMax 4, linking 3
 cfg.insilico.variants.sets.generic = cfg.invivo.ulm.generic.das;  % fwhm [5 5], NLocalMax 7, linking 2
-% Conditions: [receive F-number, SNR of the channel data in dB]
-cfg.insilico.variants.conditions = [0.8 10; 1.5 10; 0.8 0; 0.8 -10; 0.8 -20];
+% Conditions: receive F-number, SNR of the channel data [dB] (Inf: no noise),
+% kind of noise and noise seed. The noise is "white" (the thesis), "echo"
+% (the spectrum of the echoes) or "receive" (the receiver response only), see
+% insilico_echo_spectrum. Seed k uses rng(chunk + 100*(k - 1)), so seed 1 is
+% the noise of process_insilico.
+c = @(f_number, snr_db, noise, seed) struct('f_number', f_number, 'snr_db', snr_db, 'noise', noise, 'seed', seed);
+cfg.insilico.variants.conditions = [ ...
+    c(0.8, 10, "white", 1), c(1.5, 10, "white", 1), ...                        % F-number
+    c(0.8, 0, "white", 1), c(0.8, -10, "white", 1), c(0.8, -20, "white", 1), ... % noise level
+    c(0.8, Inf, "white", 1), ...                                               % no noise
+    c(0.8, 10, "echo", 1), c(0.8, 0, "echo", 1), c(0.8, -10, "echo", 1), c(0.8, -20, "echo", 1), ...
+    c(0.8, 10, "receive", 1), c(0.8, 0, "receive", 1), c(0.8, -10, "receive", 1), c(0.8, -20, "receive", 1), ...
+    arrayfun(@(k) c(0.8, 10, "white", k), 2:5), arrayfun(@(k) c(0.8, -20, "white", k), 2:5)]; % noise seeds
 % Comparisons: name, parameter set of the DAS image, parameter set of the CF image
 cfg.insilico.variants.pairings = [ ...
     "small"   "small"   "small"

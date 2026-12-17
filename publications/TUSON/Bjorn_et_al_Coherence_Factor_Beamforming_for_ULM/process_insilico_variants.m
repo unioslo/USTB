@@ -1,11 +1,12 @@
-%% ULM parameter sets, F-numbers and noise levels on the OPULM in silico flow
+%% ULM parameter sets, F-numbers and noise on the OPULM in silico flow
 %
 % Runs DAS and CF with every parameter set of cfg.insilico.variants.sets,
-% the same set for both beamformers, for every condition (receive F-number
-% and SNR of the channel data) of cfg.insilico.variants.conditions. For
-% every chunk the ULM density image and the summed pairing statistics
+% the same set for both beamformers, for every condition (receive F-number,
+% SNR, kind of noise and noise seed) of cfg.insilico.variants.conditions.
+% For every chunk the ULM density image and the summed pairing statistics
 % [N_true, N_localized, TP, FN, FP] of each set and beamformer are stored.
-% The noise realization of a chunk is seeded as in process_insilico.m.
+% The noise is added to the channel data by add_channel_noise, white or
+% coloured with the spectrum of insilico_echo_spectrum.
 %
 % One result file per chunk is written to
 % cfg.insilico.variants.results_path/<condition>, and chunks that already
@@ -13,36 +14,39 @@
 % into figures and tables.
 %
 % Set |chunks| to process a subset, |workers| to process chunks in parallel
-% (Parallel Computing Toolbox) and |conditions| ([F-number, SNR in dB] per
-% row) for other conditions than the ones in the config.
+% (Parallel Computing Toolbox) and |conditions| (a struct array as in the
+% config) for other conditions than the ones in the config.
 
 addpath(fileparts(mfilename('fullpath')));
 cfg = ulm_paper_config();
 if ~exist('chunks', 'var'),     chunks = cfg.insilico.chunks; end
 if ~exist('workers', 'var'),    workers = 0; end
 if ~exist('conditions', 'var'), conditions = cfg.insilico.variants.conditions; end
+spectrum = insilico_echo_spectrum(cfg);
 if workers > 0 && isempty(gcp('nocreate')), parpool(workers); end
 
-for c = 1:size(conditions, 1)
+for condition = conditions
     cfg_c = cfg;
-    cfg_c.insilico.beamforming.f_number = conditions(c, 1);
-    cfg_c.insilico.snr_db               = conditions(c, 2);
-    tag = insilico_variant_tag(conditions(c, 1), conditions(c, 2));
+    cfg_c.insilico.beamforming.f_number = condition.f_number;
+    cfg_c.insilico.snr_db               = condition.snr_db;
+    response = [];
+    if ~strcmp(condition.noise, 'white'), response = spectrum.response.(condition.noise); end
+    tag = insilico_variant_tag(condition);
     out_path = fullfile(cfg.insilico.variants.results_path, tag);
     if ~exist(out_path, 'dir'), mkdir(out_path); end
     parfor (i = 1:numel(chunks), workers)
-        variant_chunk(cfg_c, chunks(i), out_path);
+        variant_chunk(cfg_c, chunks(i), condition.seed, response, out_path);
     end
     fprintf('Condition %s: done.\n', tag);
 end
 
-function variant_chunk(cfg, chunk_i, out_path)
+function variant_chunk(cfg, chunk_i, seed, response, out_path)
 result_file = fullfile(out_path, sprintf('chunk_%02d.mat', chunk_i));
 if exist(result_file, 'file'), return, end
 t_chunk = tic;
 [channel_data, scan_native, ground_truth] = insilico_load_chunk(cfg, chunk_i);
-rng(chunk_i, 'twister'); % same noise seed as in process_insilico
-channel_data.data = add_white_noise(channel_data.data, cfg.insilico.snr_db, cfg.insilico.noise_block);
+rng(chunk_i + 100*(seed - 1), 'twister'); % seed 1 is the noise of process_insilico
+channel_data.data = add_channel_noise(channel_data.data, cfg.insilico.snr_db, cfg.insilico.noise_block, response);
 scan = tools.scan_integer_upscale(scan_native, cfg.insilico.upscale);
 [b_data.das, b_data.cf] = beamform_das_cf(channel_data, scan, ...
     cfg.insilico.beamforming, cfg.frames_per_batch);

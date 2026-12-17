@@ -43,8 +43,9 @@ figures_invivo
 figure_invivo_svd_placement
 
 % Parameter and noise study, see below
-process_insilico_variants     % 5 conditions of 20 chunks
+process_insilico_variants     % 22 conditions of 20 chunks
 figures_insilico_variants
+figures_insilico_noise
 sweep_insilico_localization
 table_insilico_psf_width
 ```
@@ -96,8 +97,9 @@ in Fig. 10 were added by hand.
 | `ulm_density_image.m` | accumulate tracks into a ULM image |
 | `match_histogram.m`, `ulm_image_metrics.m` | histogram matching and the three in vivo indices |
 | `add_white_noise.m` | noise on the simulated channel data |
+| `add_channel_noise.m`, `insilico_echo_spectrum.m` | white or band-limited noise for the noise study |
 | `process_insilico.m`, `process_invivo.m` | the processing pipelines |
-| `process_insilico_variants.m`, `figures_insilico_variants.m`, `insilico_variant_tag.m` | simulation with several ULM parameter sets, F-numbers and noise levels |
+| `process_insilico_variants.m`, `figures_insilico_variants.m`, `figures_insilico_noise.m`, `insilico_variant_tag.m` | simulation with several ULM parameter sets, F-numbers and noise levels and types |
 | `sweep_insilico_localization.m` | localization window against `NLocalMax` on the simulation |
 | `table_insilico_psf_width.m` | width of the bubble response in the DAS and CF images |
 | `figures_insilico.m`, `figures_invivo.m`, `figure_invivo_svd_placement.m` | the figures |
@@ -163,13 +165,28 @@ figures of the manuscript.
 - `process_insilico_variants` runs the simulation with three parameter sets,
   each with both beamformers: small ([3 3], 2, 3), large ([5 5], 4, 3) and the
   in vivo generic set ([5 5], 7, 2), written as `fwhm`, `NLocalMax`, linking
-  distance. It does this at F# 0.8 and F# 1.5 with the 10 dB SNR of the thesis,
-  and at F# 0.8 with an SNR of 0, -10 and -20 dB. The conditions and sets are
-  in `ulm_paper_config.m`. Results go to `data/ULM_coherence_paper/sim_variants/`.
+  distance. The conditions are in `ulm_paper_config.m`: F# 0.8 and F# 1.5 with
+  the 10 dB SNR of the thesis; F# 0.8 without noise and with an SNR of 0, -10
+  and -20 dB; band-limited noise at the same four levels; and four more noise
+  realizations (seeds) at 10 and -20 dB. Results go to
+  `data/ULM_coherence_paper/sim_variants/`.
+- `add_channel_noise` adds the noise. White noise is the thesis model and gives
+  the same samples as `add_white_noise`. "echo" noise is white noise filtered
+  along fast time to the power spectrum of the echoes (transmit and receive),
+  and "receive" noise to the square root of it (receive only). The noise is
+  scaled after filtering, so the SNR is always the mean signal power over the
+  noise power. `insilico_echo_spectrum` estimates the spectrum from chunk 1
+  without noise, and the share of the signal and noise power in the -6 dB band
+  of the echoes.
 - `figures_insilico_variants` writes, to `opulm_flow/variants/`, the images,
   the canal separation, the counts and the Jaccard index per chunk of every
-  condition and comparison, `variants_table.txt` with precision, sensitivity
-  and Jaccard index, and `noise_metrics.pdf` with the metrics against the SNR.
+  condition and comparison, and `variants_table.txt` with precision,
+  sensitivity and Jaccard index.
+- `figures_insilico_noise` writes the noise figures to the same folder:
+  `noise_spectrum.pdf` (the spectra), `noise_metrics.pdf` (metrics against the
+  SNR, white noise), `noise_colour.pdf` (Jaccard index against the in-band SNR
+  for the three noise types), `noise_seeds.pdf` (Jaccard index per chunk and
+  seed), and the tables `noise_table.txt` and `noise_seeds.txt`.
 - `sweep_insilico_localization` runs windows of 3, 5 and 7 pixels against
   `NLocalMax` 2 to 5 on chunks 1, 6 and 15 at both F-numbers and plots the
   Jaccard index (`opulm_flow/parameters/grid_window_nlocalmax.pdf`).
